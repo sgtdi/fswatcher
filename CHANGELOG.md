@@ -7,14 +7,19 @@ Notable changes are recorded here starting with version 2.0.0. Earlier release n
 ### Added
 
 - Build on platforms without a native backend, such as js/wasm, wasip1 and plan9, where `Watch` returns the new `ErrUnsupportedPlatform`, which matches `errors.ErrUnsupported`. Programs that run on those platforms no longer need build tags to exclude the package.
+- Pin golangci-lint and run formatting, module consistency, full go vet, and lint checks in CI for both Go modules across all supported backends.
 
 ### Changed
 
 - Require Go 1.27.0 or later, the minimum version that the module needs, instead of 1.27.3, so that applications are not required to use a newer Go than they do.
+- Replace the retired Go Report Card badge with the Go quality workflow badge and document local lint commands.
+- Remove unused internal helpers and make best-effort descriptor cleanup explicit.
 
 ### Fixed
 
 - Use `kqueue` on iOS, where FSEvents is not available; building for iOS with CGO enabled failed.
+- Preserve fanotify registration and rollback errors together, continuing cleanup after a mark cannot be removed.
+- Wait for readiness and verify watcher shutdown in the Windows creation-event test.
 
 ## [2.0.0] - 2026-11-02
 
@@ -71,4 +76,5 @@ go get github.com/sgtdi/fswatcher/v2@v2.0.0
 
 Applications that require hidden entries and an unbounded debounce wait can configure `WithHidden()` and `WithMaxWait(0)`. See the [migration guide](README.md#updating-existing-callers) for the complete behavior changes.
 
+[Unreleased]: https://github.com/sgtdi/fswatcher/compare/v2.0.0...main
 [2.0.0]: https://github.com/sgtdi/fswatcher/compare/v1.3.0...v2.0.0
