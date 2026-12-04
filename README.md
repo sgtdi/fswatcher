@@ -171,7 +171,7 @@ When a macOS or FreeBSD path becomes visible after its native hidden attribute i
 Version 2 uses the module path `github.com/sgtdi/fswatcher/v2`, following [Go's major-version rules](https://go.dev/doc/modules/major-version). Upgrade the dependency and update every FSWatcher import:
 
 ```sh
-go get github.com/sgtdi/fswatcher/v2@v2.0.0
+go get github.com/sgtdi/fswatcher/v2@v2.1.0
 ```
 
 ```go
