@@ -121,3 +121,64 @@ jobs:
               )
             done
           done
+
+  unsupported-platforms:
+    name: Build fallback on ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: js
+            goarch: wasm
+          - goos: wasip1
+            goarch: wasm
+          - goos: plan9
+            goarch: amd64
+          - goos: aix
+            goarch: ppc64
+          - goos: solaris
+            goarch: amd64
+          - goos: illumos
+            goarch: amd64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build packages and compile tests
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        shell: bash
+        run: |
+          go build ./...
+          go test -c -o "$RUNNER_TEMP/fswatcher-${GOOS}-${GOARCH}.test" .
+      - name: Run unsupported-platform test on js/wasm
+        if: matrix.goos == 'js'
+        env:
+          GOOS: js
+          GOARCH: wasm
+        shell: bash
+        run: go test -run '^TestUnsupportedPlatform$' -count=1 -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" .
+
+  ios-build:
+    name: Compile iOS kqueue tests
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Cross-compile iOS test binary
+        shell: bash
+        run: |
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          cc="$(xcrun --sdk iphoneos --find clang)"
+          GOOS=ios GOARCH=arm64 CGO_ENABLED=1 \
+            CC="$cc" \
+            CGO_CFLAGS="-isysroot $sdk -arch arm64 -miphoneos-version-min=16.0" \
+            CGO_LDFLAGS="-isysroot $sdk -arch arm64 -miphoneos-version-min=16.0" \
+            go test -c -o "$RUNNER_TEMP/fswatcher-ios-arm64.test" .

@@ -12,6 +12,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUsesNativeUnixHiddenAttributes(t *testing.T) {
+	for _, tc := range []struct {
+		goos string
+		want bool
+	}{
+		{goos: "darwin", want: true},
+		{goos: "ios", want: true},
+		{goos: "freebsd", want: true},
+		{goos: "linux", want: false},
+		{goos: "windows", want: false},
+	} {
+		t.Run(tc.goos, func(t *testing.T) {
+			assert.Equal(t, tc.want, usesNativeUnixHiddenAttributes(tc.goos))
+		})
+	}
+}
+
 func TestPatternFilter_ShouldInclude(t *testing.T) {
 	testCases := []struct {
 		name     string

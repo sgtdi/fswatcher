@@ -1,6 +1,6 @@
 module fswatcher-version-compatibility
 
-go 1.27.3
+go 1.27.0
 
 require (
 	github.com/sgtdi/fswatcher v1.3.0

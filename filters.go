@@ -224,12 +224,16 @@ func (w *watcher) isHiddenPathWithin(path, root string) bool {
 			return w.hiddenAttributeCache.isHidden(current, isPlatformHiddenComponent)
 		})
 	}
-	if runtime.GOOS != "darwin" && runtime.GOOS != "freebsd" {
+	if !usesNativeUnixHiddenAttributes(runtime.GOOS) {
 		return hasHiddenPathComponentWithin(path, root)
 	}
 	return walkPathAncestors(path, root, func(current string) bool {
 		return isDotHiddenComponent(current) || w.hiddenAttributeCache.isHidden(current, isPlatformHiddenComponent)
 	})
+}
+
+func usesNativeUnixHiddenAttributes(goos string) bool {
+	return goos == "darwin" || goos == "ios" || goos == "freebsd"
 }
 
 func hasHiddenPathComponentWithin(path, root string) bool {
