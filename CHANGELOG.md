@@ -4,6 +4,11 @@ Notable changes are recorded here starting with version 2.0.0. Earlier release n
 
 ## [Unreleased]
 
+
+### Fixed
+
+- Reissue `ReadDirectoryChangesW` before the path filters see the completed read, so that Windows does not drop changes while a filter runs. Completed reads wait in a bounded queue; when it is full, one overflow event per root follows after it has drained.
+
 ## [2.1.0] - 2026-12-04
 
 ### Added
