@@ -99,6 +99,32 @@ func TestInotifyMoveSelfWithoutParentDropsSubtree(t *testing.T) {
 	require.Empty(t, p.wds)
 }
 
+func TestInotifyDeletedDirectoryDropsOnlyItsWatch(t *testing.T) {
+	w := &watcher{}
+	p := &inotify{fd: -1, wds: map[int]*WatchPath{1: {Path: "/watch"}, 2: {Path: "/watch/child"}}, trie: newPathTrieNode()}
+	p.rebuildTrieLocked()
+	trie := p.trie
+	require.False(t, w.handleWatchRemovalEvents(p, &unix.InotifyEvent{Wd: 2, Mask: unix.IN_DELETE_SELF}, "/watch/child"))
+	require.Equal(t, map[int]*WatchPath{1: {Path: "/watch"}}, p.wds)
+	require.Nil(t, p.trie.findNode("/watch/child"), "the index keeps no entry for a deleted directory")
+	require.Same(t, trie, p.trie, "one deleted directory must not rebuild the index of all watches")
+}
+
+func TestPathTrieRemoveKeepsOtherWatches(t *testing.T) {
+	trie := newPathTrieNode()
+	for path, wd := range map[string]int{"/watch": 1, "/watch/a": 2, "/watch/a/b": 3, "/watch/new": 4} {
+		trie.insert(path, wd)
+	}
+	trie.remove(pathParts("/watch/a"), 2) // Its child is still watched.
+	require.Equal(t, 3, trie.findNode("/watch/a/b").wd)
+	trie.remove(pathParts("/watch/a/b"), 3)
+	require.Nil(t, trie.findNode("/watch/a"))
+	trie.remove(pathParts("/watch/new"), 9) // The directory was created again and has a new watch.
+	require.Equal(t, 4, trie.findNode("/watch/new").wd)
+	trie.remove(pathParts("/watch/gone"), 5)
+	require.Equal(t, 1, trie.findNode("/watch").wd)
+}
+
 func TestInotifyOverflowRebuildsDirectoryCoverage(t *testing.T) {
 	root := t.TempDir()
 	old := filepath.Join(root, "old")

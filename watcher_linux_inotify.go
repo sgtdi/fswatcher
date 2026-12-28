@@ -50,6 +50,29 @@ func (n *pathTrieNode) insert(path string, wd int) {
 	node.path = path
 }
 
+func pathParts(path string) []string {
+	return strings.FieldsFunc(path, func(r rune) bool { return r == filepath.Separator })
+}
+
+// remove takes the watch wd off a path and drops the nodes nothing needs any
+// more. Without that, directories created and deleted under new names add up.
+func (n *pathTrieNode) remove(parts []string, wd int) {
+	if len(parts) == 0 {
+		if n.wd == wd {
+			n.wd = -1
+		}
+		return
+	}
+	child, ok := n.children[parts[0]]
+	if !ok {
+		return
+	}
+	child.remove(parts[1:], wd)
+	if child.wd == -1 && len(child.children) == 0 {
+		delete(n.children, parts[0])
+	}
+}
+
 // findNode traverses the trie to find the node corresponding to a path
 func (n *pathTrieNode) findNode(path string) *pathTrieNode {
 	node := n
@@ -217,17 +240,18 @@ func (w *watcher) handleWatchRemovalEvents(p *inotify, e *unix.InotifyEvent, pat
 		p.mu.Lock()
 		if ignoredPath, pathOk := p.wds[int(e.Wd)]; pathOk {
 			delete(p.wds, int(e.Wd))
-			if node := p.trie.findNode(ignoredPath.Path); node != nil {
-				node.wd = -1
-			}
+			p.trie.remove(pathParts(ignoredPath.Path), int(e.Wd))
 		}
 		p.mu.Unlock()
 		return true
 	}
 
 	if e.Mask&unix.IN_DELETE_SELF != 0 {
+		// A deleted directory was empty. Looking for watches below it would
+		// make the deletion of a large tree quadratic.
 		p.mu.Lock()
-		p.removeSubtreeLocked(path)
+		delete(p.wds, int(e.Wd))
+		p.trie.remove(pathParts(path), int(e.Wd))
 		p.mu.Unlock()
 	}
 	if e.Mask&unix.IN_MOVE_SELF != 0 {
