@@ -121,3 +121,32 @@ func TestInotifyOverflowRebuildsDirectoryCoverage(t *testing.T) {
 	w.aggregator.close()
 	require.Contains(t, (<-w.Events()).Types, EventOverflow)
 }
+
+// Changes made during the rebuild have no event, so a consumer that scans on
+// the overflow must not start before the watches are back.
+func TestInotifyOverflowIsReportedAfterTheRebuild(t *testing.T) {
+	root := t.TempDir()
+	wi, err := New(WithPath(root), WithCooldown(MaxCooldownDuration), WithSeverity(SeverityNone))
+	require.NoError(t, err)
+	w := wi.(*watcher)
+	defer w.aggregator.close()
+	p, err := newInotify()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, unix.Close(p.fd)) })
+
+	w.opsMu.Lock() // The rebuild waits for this lock.
+	handled := make(chan struct{})
+	go func() {
+		w.handleInotifyEvent(p, &unix.InotifyEvent{Mask: unix.IN_Q_OVERFLOW}, time.Now(), nil, 0)
+		close(handled)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	w.aggregator.mu.Lock()
+	reported := len(w.aggregator.events)
+	w.aggregator.mu.Unlock()
+	w.opsMu.Unlock()
+	<-handled
+	require.Zero(t, reported, "the overflow was reported before the watches were rebuilt")
+	w.aggregator.close()
+	require.Contains(t, (<-w.Events()).Types, EventOverflow)
+}
