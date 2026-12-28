@@ -160,7 +160,7 @@ Pass watcher options to `fswatcher.New()`. Pass `PathOption` values, such as `Wi
 
 Global and per-path filters both apply. If roots overlap, the most specific root determines the per-path filter, event mask, and depth. `EventOverflow` bypasses these filters and masks so consumers can reconcile lost changes.
 
-Custom `PathFilter` implementations must support concurrent calls to `ShouldInclude`.
+Custom `PathFilter` implementations must support concurrent calls to `ShouldInclude`. A filter may also have a method `ShouldSkipDir(path string) bool`. The rescans that recover lost FSEvents changes then leave out every directory for which it returns true, except on the way to another watched path. Return true only if the filter accepts nothing below the directory.
 
 On Windows, a dot-prefixed name alone does not make a path hidden; the filesystem's `FILE_ATTRIBUTE_HIDDEN` attribute is used.
 
