@@ -6,7 +6,12 @@ package fswatcher
 #cgo LDFLAGS: -framework CoreServices -framework Foundation
 #include <CoreServices/CoreServices.h>
 #include <dispatch/dispatch.h>
+#include <fcntl.h>
 #include <stdio.h>
+
+static int getWatchRootPath(int fd, char *path) {
+    return fcntl(fd, F_GETPATH, path);
+}
 
 // Go implementation must treat this data as read-only
 extern void goHandleFSEventV2(
@@ -106,7 +111,26 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
+
+// FSEvents uses the spelling on disk. EvalSymlinks can retain a different
+// case, Unicode normalization or firmlink prefix, so the root index would
+// discard events from the very directory we registered.
+func platformWatchRoot(path string) string {
+	fd, err := unix.Open(path, unix.O_EVTONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return path
+	}
+	defer func() { _ = unix.Close(fd) }()
+
+	var buf [unix.PathMax]C.char
+	if C.getWatchRootPath(C.int(fd), &buf[0]) != 0 {
+		return path
+	}
+	return C.GoString(&buf[0])
+}
 
 var (
 	watcherMap sync.Map
