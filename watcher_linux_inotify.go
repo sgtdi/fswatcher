@@ -576,8 +576,21 @@ func (p *inotify) reconcileAfterOverflow(w *watcher) {
 		return
 	}
 	p.mu.Lock()
+	// Each removal queues an IN_IGNORED event. With more watches than places in
+	// the queue they would overflow it again, and the rebuild would never end.
+	// The read after each removal makes the room for its event. The scan that
+	// the reported overflow causes covers the other events it takes out.
+	buf := make([]byte, MinReadBufferSize)
 	for wd := range p.wds {
 		_, _ = unix.InotifyRmWatch(p.fd, uint32(wd))
+		_, _ = unix.Read(p.fd, buf)
+	}
+	// Without a watch no event is added, so this ends.
+	for {
+		n, err := unix.Read(p.fd, buf)
+		if err != unix.EINTR && (err != nil || n <= 0) {
+			break
+		}
 	}
 	p.wds = make(map[int]*WatchPath)
 	p.trie = newPathTrieNode()

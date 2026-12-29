@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -149,4 +150,32 @@ func TestInotifyOverflowIsReportedAfterTheRebuild(t *testing.T) {
 	require.Zero(t, reported, "the overflow was reported before the watches were rebuilt")
 	w.aggregator.close()
 	require.Contains(t, (<-w.Events()).Types, EventOverflow)
+}
+
+// Every watch removed for the rebuild queues an event. Left in the queue, they
+// overflow it again when there are more watches than places.
+func TestInotifyOverflowRebuildLeavesTheQueueEmpty(t *testing.T) {
+	root := t.TempDir()
+	for i := range 64 {
+		require.NoError(t, os.Mkdir(filepath.Join(root, strconv.Itoa(i)), 0700))
+	}
+	wi, err := New(WithPath(root), WithSeverity(SeverityNone))
+	require.NoError(t, err)
+	w := wi.(*watcher)
+	defer w.aggregator.close()
+	p, err := newInotify()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, unix.Close(p.fd)) })
+	require.NoError(t, p.addWatch(w, w.watchedPaths[root]))
+	require.Len(t, p.wds, 65)
+
+	w.handleInotifyEvent(p, &unix.InotifyEvent{Mask: unix.IN_Q_OVERFLOW}, time.Now(), nil, 0)
+	require.Len(t, p.wds, 65)
+	n, err := unix.Read(p.fd, make([]byte, MinReadBufferSize))
+	require.ErrorIs(t, err, unix.EAGAIN, "%d bytes of events are left from the rebuild", n)
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, "7", "file"), nil, 0600))
+	n, err = unix.Read(p.fd, make([]byte, MinReadBufferSize))
+	require.NoError(t, err)
+	require.Positive(t, n, "a new watch reports nothing")
 }
