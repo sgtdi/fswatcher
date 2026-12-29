@@ -295,7 +295,7 @@ func validateWatchPath(path string, depth WatchDepth) (*WatchPath, error) {
 	if !info.IsDir() {
 		return nil, newError("ValidateWatchPath", path, errors.New("path is not a directory"))
 	}
-	return &WatchPath{Path: resolved, requestedPath: abs, Depth: depth}, nil
+	return &WatchPath{Path: platformWatchRoot(resolved), requestedPath: abs, Depth: depth}, nil
 }
 
 // PlatformLinux specifies which Linux backend to use
