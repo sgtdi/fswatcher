@@ -78,15 +78,36 @@ func (w *watcher) startPlatform(ctx context.Context) (<-chan struct{}, error) {
 	w.streams["iocp"] = iocp
 	w.streams["pathMap"] = make(map[uintptr]*watchedPath)
 	w.streams["pathCounter"] = uintptr(1) // Start counter at 1
+	queue := newReadQueue(maxQueuedReadBytes)
+	w.streams["queue"] = queue
 	done := make(chan struct{})
 
-	go w.runWindowsLoop(ctx, iocp, done)
+	filterDone := make(chan struct{})
+	go func() {
+		defer close(filterDone)
+		w.filterReads(ctx, queue)
+	}()
+	go w.runWindowsLoop(ctx, iocp, queue, filterDone, done)
 
 	return done, nil
 }
 
-// runWindowsLoop is the main event processing loop for Windows
-func (w *watcher) runWindowsLoop(ctx context.Context, iocp windows.Handle, done chan struct{}) {
+// filterReads handles completed reads one after the other until the queue is
+// closed. It runs apart from the completion loop, so that slow path filters do
+// not delay the next read.
+func (w *watcher) filterReads(ctx context.Context, queue *readQueue) {
+	for {
+		read, ok := queue.next()
+		if !ok {
+			return
+		}
+		w.handleCompletedRead(ctx, read)
+	}
+}
+
+// runWindowsLoop is the main event processing loop for Windows. It reissues
+// completed reads and leaves their events to filterReads.
+func (w *watcher) runWindowsLoop(ctx context.Context, iocp windows.Handle, queue *readQueue, filterDone <-chan struct{}, done chan struct{}) {
 	stopWake := startCancellationWakeup(ctx, func() {
 		_ = windows.PostQueuedCompletionStatus(iocp, 0, 0, nil)
 	})
@@ -106,6 +127,8 @@ func (w *watcher) runWindowsLoop(ctx context.Context, iocp windows.Handle, done 
 		}
 		w.streamMu.Unlock()
 		_ = windows.Close(iocp)
+		queue.close()
+		<-filterDone
 		close(done)
 	}()
 
@@ -141,9 +164,11 @@ func (w *watcher) runWindowsLoop(ctx context.Context, iocp windows.Handle, done 
 	}
 }
 
-// handleWindowsCompletion rearms recoverable overflows and retires deleted roots.
-// Other failures stop the backend rather than leave a permanently silent root.
-// The caller must hold streamMu.
+// handleWindowsCompletion reissues the read, then passes the completed one on.
+// Windows keeps the changes between two reads in one buffer and drops the rest,
+// so no path filter may run before the next read is issued. Deleted roots are
+// retired. Other failures stop the backend rather than leave a permanently
+// silent root. The caller must hold streamMu.
 func (w *watcher) handleWindowsCompletion(wp *watchedPath, n uint32, completionErr error, rearm func(*watchedPath) error) error {
 	if completionErr == windows.ERROR_OPERATION_ABORTED {
 		return nil
@@ -151,15 +176,31 @@ func (w *watcher) handleWindowsCompletion(wp *watchedPath, n uint32, completionE
 	if completionErr != nil && completionErr != windows.ERROR_NOTIFY_ENUM_DIR && completionErr != windows.ERROR_MORE_DATA {
 		return w.handleWindowsReadError(wp, "readCompletion", completionErr)
 	}
-	if completionErr != nil || n == 0 {
-		w.handlePlatformEvent(WatchEvent{Path: wp.path, Types: []EventType{EventOverflow}, Time: time.Now()})
-	} else {
-		w.handleWindowsEvents(wp, n)
+	read := completedRead{wp: wp}
+	if completionErr == nil && n > 0 {
+		read.data = copyAligned(wp.buffer[:n]) // The next read overwrites the buffer.
 	}
-	if err := rearm(wp); err != nil {
-		return w.handleWindowsReadError(wp, "rearm", err)
+	rearmErr := rearm(wp)
+	if queue, ok := w.streams["queue"].(*readQueue); ok {
+		queue.push(read)
+	} else {
+		w.handleCompletedRead(context.Background(), read) // No running backend.
+	}
+	if rearmErr != nil {
+		return w.handleWindowsReadError(wp, "rearm", rearmErr)
 	}
 	return nil
+}
+
+// handleCompletedRead filters and delivers the changes of one read. A read
+// without data means that Windows lost changes and could not say which.
+func (w *watcher) handleCompletedRead(ctx context.Context, read completedRead) {
+	if len(read.data) == 0 {
+		w.logWarn("Windows watcher lost changes", "path", read.wp.path)
+		w.handlePlatformEvent(WatchEvent{Path: read.wp.path, Types: []EventType{EventOverflow}, Time: time.Now()})
+		return
+	}
+	w.handleWindowsEvents(ctx, read.wp.path, read.data)
 }
 
 // Windows can report a deleted directory as ERROR_ACCESS_DENIED both in an
@@ -198,16 +239,16 @@ func (wp *watchedPath) wasRemoved(err error) bool {
 }
 
 // handleWindowsEvents parses the buffer from ReadDirectoryChangesW
-func (w *watcher) handleWindowsEvents(wp *watchedPath, bytesRead uint32) {
+func (w *watcher) handleWindowsEvents(ctx context.Context, root string, data []byte) {
 	now := time.Now()
 	offset := uint32(0)
 
-	for offset < bytesRead {
-		raw := (*fileNotifyInformation)(unsafe.Pointer(&wp.buffer[offset]))
+	for offset < uint32(len(data)) && ctx.Err() == nil {
+		raw := (*fileNotifyInformation)(unsafe.Pointer(&data[offset]))
 
 		utf16path := unsafe.Slice((*uint16)(unsafe.Pointer(&raw.FileName)), raw.FileNameLength/2)
 		path := windows.UTF16ToString(utf16path)
-		fullPath := filepath.Join(wp.path, path)
+		fullPath := filepath.Join(root, path)
 
 		types := mapWindowsEvents(raw.Action)
 		if len(types) > 0 {
