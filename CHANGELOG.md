@@ -4,6 +4,12 @@ Notable changes are recorded here starting with version 2.0.0. Earlier release n
 
 ## [Unreleased]
 
+
+### Fixed
+
+- Report an inotify or fanotify queue overflow after the watches have been rebuilt, not before. A consumer that rescans on the event could miss changes made during the rebuild.
+- Empty the inotify queue while the watches are rebuilt after an overflow. The event of each removed watch filled it again, so with more watched directories than places in the queue one overflow led to the next without end.
+
 ## [2.1.0] - 2026-12-04
 
 ### Added

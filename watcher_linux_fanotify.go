@@ -321,11 +321,13 @@ func (p *fanotify) resolveHandlePath(fsid uint64, fileHandle unix.FileHandle) (s
 func (w *watcher) dispatchFanotifyEvent(p *fanotify, path string, mask uint64) {
 	if mask&unix.FAN_Q_OVERFLOW != 0 {
 		w.logWarn("fanotify event queue overflowed; some filesystem events were lost")
+		// Changes in a directory that has no mark yet have no event. Report the
+		// overflow afterwards, so that the scan it causes sees them.
+		p.reconcileWatchDirs(w)
 		w.handlePlatformEvent(WatchEvent{
 			Types: []EventType{EventOverflow},
 			Time:  time.Now(),
 		})
-		p.reconcileWatchDirs(w)
 		return
 	}
 
