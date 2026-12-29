@@ -4,6 +4,11 @@ Notable changes are recorded here starting with version 2.0.0. Earlier release n
 
 ## [Unreleased]
 
+
+### Performance
+
+- Let a path filter leave out whole directories during a recovery scan with an optional `ShouldSkipDir` method.
+
 ## [2.1.0] - 2026-12-04
 
 ### Added

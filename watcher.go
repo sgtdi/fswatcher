@@ -696,6 +696,47 @@ func (w *watcher) queueScan(path string) {
 	}()
 }
 
+// directoryFilter is an optional addition to PathFilter that lets a manual scan
+// leave out a whole directory. It must report true only when the filter accepts
+// no path below the directory. Plain filters, the regex filters included, judge
+// single paths and may accept a file in a directory they reject.
+type directoryFilter interface {
+	ShouldSkipDir(path string) bool
+}
+
+// watchAncestorsBelow returns the directories from scanRoot down to the watched
+// roots below it. A scan must enter them even if a filter excludes them.
+func (w *watcher) watchAncestorsBelow(scanRoot string) map[string]struct{} {
+	ancestors := make(map[string]struct{})
+	w.pathMu.RLock()
+	defer w.pathMu.RUnlock()
+	for root := range w.watchedPaths {
+		if !isSubpath(scanRoot, root) {
+			continue
+		}
+		for dir := filepath.Dir(root); ; dir = filepath.Dir(dir) {
+			ancestors[dir] = struct{}{}
+			if dir == scanRoot {
+				break
+			}
+		}
+	}
+	return ancestors
+}
+
+// skipsDir reports whether the global filter or the filter of the directory's
+// watch excludes everything below the directory.
+func (w *watcher) skipsDir(dir string, watch *WatchPath) bool {
+	if f, ok := w.filter.(directoryFilter); ok && f.ShouldSkipDir(dir) {
+		return true
+	}
+	if watch == nil {
+		return false
+	}
+	f, ok := watch.filter.(directoryFilter)
+	return ok && f.ShouldSkipDir(dir)
+}
+
 func (w *watcher) scanDirectory(path string) {
 	if w.isShuttingDown.Load() {
 		return
@@ -719,6 +760,7 @@ func (w *watcher) scanDirectory(path string) {
 
 	const scanYieldEvery = 512
 	scanned := 0
+	watchAncestors := w.watchAncestorsBelow(filepath.Clean(path))
 	err := filepath.WalkDir(path, func(filePath string, d os.DirEntry, err error) error {
 		if ctx.Err() != nil || w.isShuttingDown.Load() {
 			return filepath.SkipAll
@@ -733,8 +775,20 @@ func (w *watcher) scanDirectory(path string) {
 			return nil
 		}
 
+		var parentWatch *WatchPath
+		skipDir := false
+		if d.IsDir() {
+			parentWatch = w.findMostSpecificWatchPath(filePath)
+			if _, leadsToWatch := watchAncestors[filepath.Clean(filePath)]; !leadsToWatch {
+				skipDir = w.skipsDir(filePath, parentWatch)
+			}
+		}
+
 		// Don't emit event for the root path being scanned
 		if filePath == path {
+			if skipDir {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 
@@ -756,13 +810,9 @@ func (w *watcher) scanDirectory(path string) {
 			Time:  time.Now(),
 		})
 
-		// If it's a directory and we are not recursive, don't walk into it
-		if d.IsDir() {
-			parentWatch := w.findMostSpecificWatchPath(filePath)
-
-			if parentWatch != nil && parentWatch.Depth == WatchTopLevel {
-				return filepath.SkipDir
-			}
+		// If the directory is excluded or we are not recursive, don't walk into it
+		if skipDir || (parentWatch != nil && parentWatch.Depth == WatchTopLevel) {
+			return filepath.SkipDir
 		}
 
 		return nil
