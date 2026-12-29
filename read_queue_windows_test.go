@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -67,6 +68,34 @@ func waitQueued(t *testing.T, w *watcher, name string) {
 	}, queueTestTimeout, time.Millisecond, "no queued read names %s", name)
 }
 
+func writeQueueFile(t *testing.T, path string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+}
+
+// gateFilter holds the first path it is asked about until release is called.
+type gateFilter struct {
+	once    sync.Once
+	entered chan struct{}
+	gate    chan struct{}
+	release func()
+}
+
+func newGateFilter(t *testing.T) *gateFilter {
+	f := &gateFilter{entered: make(chan struct{}), gate: make(chan struct{})}
+	f.release = sync.OnceFunc(func() { close(f.gate) })
+	t.Cleanup(f.release)
+	return f
+}
+
+func (f *gateFilter) ShouldInclude(string) bool {
+	f.once.Do(func() {
+		close(f.entered)
+		<-f.gate
+	})
+	return true
+}
+
 func waitGate(t *testing.T, filter *gateFilter) {
 	t.Helper()
 	select {
@@ -84,7 +113,7 @@ func TestWindowsReadsContinueWhileFilterIsBusy(t *testing.T) {
 	w, _ := startQueueWatcher(t, WithPath(root, WithPathFilter(filter)))
 	t.Cleanup(filter.release) // Runs before the watcher is stopped.
 
-	writeTreeFile(t, filepath.Join(root, "first.go"))
+	writeQueueFile(t, filepath.Join(root, "first.go"))
 	waitGate(t, filter)
 
 	// A batch stays below the read buffer, so nothing is lost as long as the
@@ -97,7 +126,7 @@ func TestWindowsReadsContinueWhileFilterIsBusy(t *testing.T) {
 	for batch := range batches {
 		for i := range perBatch {
 			want[fileName(batch, i)] = true
-			writeTreeFile(t, filepath.Join(root, fileName(batch, i)))
+			writeQueueFile(t, filepath.Join(root, fileName(batch, i)))
 		}
 		waitQueued(t, w, fileName(batch, perBatch-1))
 	}
@@ -126,12 +155,12 @@ func TestWindowsDroppedPathDeliversNoQueuedReads(t *testing.T) {
 	w, _ := startQueueWatcher(t, WithPath(kept, WithPathFilter(filter)), WithPath(dropped))
 	t.Cleanup(filter.release)
 
-	writeTreeFile(t, filepath.Join(kept, "first.go"))
+	writeQueueFile(t, filepath.Join(kept, "first.go"))
 	waitGate(t, filter)
-	writeTreeFile(t, filepath.Join(dropped, "stale.go"))
+	writeQueueFile(t, filepath.Join(dropped, "stale.go"))
 	waitQueued(t, w, "stale.go")
 	require.NoError(t, w.DropPath(dropped))
-	writeTreeFile(t, filepath.Join(kept, "last.go"))
+	writeQueueFile(t, filepath.Join(kept, "last.go"))
 	filter.release()
 
 	timeout := time.After(queueTestTimeout)
@@ -154,9 +183,9 @@ func TestWindowsStopDoesNotFilterQueuedReads(t *testing.T) {
 	w, stop := startQueueWatcher(t, WithPath(root, WithPathFilter(filter)))
 	t.Cleanup(filter.release)
 
-	writeTreeFile(t, filepath.Join(root, "first.go"))
+	writeQueueFile(t, filepath.Join(root, "first.go"))
 	waitGate(t, filter)
-	writeTreeFile(t, filepath.Join(root, "queued.go"))
+	writeQueueFile(t, filepath.Join(root, "queued.go"))
 	waitQueued(t, w, "queued.go")
 
 	ctx := w.scanCtx
