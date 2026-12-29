@@ -4,6 +4,11 @@ Notable changes are recorded here starting with version 2.0.0. Earlier release n
 
 ## [Unreleased]
 
+
+### Performance
+
+- Handle the deletion of a directory in inotify without a pass over all watches.
+
 ## [2.1.0] - 2026-12-04
 
 ### Added
