@@ -55,7 +55,7 @@ jobs:
             .ci-bin/fswatcher.test -test.v -test.timeout=120s
       - name: Run NetBSD tests
         if: matrix.os == 'netbsd'
-        uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d # v1
+        uses: vmactions/netbsd-vm@95591e4c694c9b657f0e8ecb0497b3b9043d6259 # v1
         with:
           usesh: true
           sync: rsync
