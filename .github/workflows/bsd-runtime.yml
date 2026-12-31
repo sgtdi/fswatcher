@@ -46,7 +46,7 @@ jobs:
             .ci-bin/fswatcher.test -test.v -test.timeout=120s
       - name: Run OpenBSD tests
         if: matrix.os == 'openbsd'
-        uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1
+        uses: vmactions/openbsd-vm@e134fcc94e49365caeaf8934e490b79381d4b1b4 # v1
         with:
           usesh: true
           sync: rsync
